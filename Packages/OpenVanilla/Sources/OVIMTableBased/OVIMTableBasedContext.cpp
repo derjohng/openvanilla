@@ -318,7 +318,27 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
         return false;
     }
 
-    if (m_module->m_configComposeWhileTyping) {
+    // Custom: with compose-while-typing on, a radical key is normally appended to the reading.
+    // That is wrong when the reading was already finished by an end key (e.g. "," typed for "，"
+    // and the user forgot Space), or when the new key is an end key (e.g. ",") that cannot extend
+    // the reading. In those cases skip the append, so the code below commits the highlighted
+    // candidate and starts a new composition with this key.
+    bool startNewComposition = false;
+    if (m_module->m_configComposeWhileTyping && m_components.size() && !stringContainsWildcard(currentQueryKey())) {
+        string endKeys = m_module->m_table->findProperty("endkey");
+        const string& lastComponent = m_components.back();
+        bool lastIsEndKey = lastComponent.length() && endKeys.find(lastComponent[0]) != string::npos;
+        bool keyIsWildcard = key->keyCode() == m_module->m_configMatchOneChar || key->keyCode() == m_module->m_configMatchZeroOrMoreChar;
+
+        if (lastIsEndKey) {
+            startNewComposition = true;
+        }
+        else if (isEndKey(key) && !keyIsWildcard && !m_module->m_table->findChardef(currentQueryKey() + string(1, key->keyCode())).size()) {
+            startNewComposition = true;
+        }
+    }
+
+    if (m_module->m_configComposeWhileTyping && !startNewComposition) {
         if (isValidKeyString(string(1, key->keyCode())) && m_components.size() < m_module->m_configMaximumRadicalLength) {
             m_components.push_back(string(1, key->keyCode()));
             readingText->setText(currentReading());
@@ -356,6 +376,10 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
     bool excludeEndKey = (m_components.size() > 1) && (key->keyCode() == m_module->m_configMatchOneChar || key->keyCode() == m_module->m_configMatchZeroOrMoreChar);
     if ((isEndKey(key) && !excludeEndKey) || (m_module->m_configShouldComposeAtMaximumRadicalLength && m_components.size() >= m_module->m_configMaximumRadicalLength)) {
         compose(readingText, composingText, candidateService, loaderService);
+    }
+    else if (startNewComposition) {
+        // Custom: keep showing candidates for the new reading, as compose-while-typing does.
+        compose(readingText, composingText, candidateService, loaderService, false);
     }
 
     return true;
