@@ -128,6 +128,27 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
                 return false;
             }
             else {
+                // Custom: composing with radicals and a punctuation/symbol key arrives without
+                // Space. Instead of swallowing the key, commit the first candidate (if the radicals
+                // form a valid character) followed by the typed symbol.
+                if (key->isPrintable() && key->receivedString().size()) {
+                    vector<string> pending = m_module->m_table->findChardef(currentQueryKey());
+                    if (pending.size()) {
+                        string text = pending[0] + key->receivedString();
+                        OVOneDimensionalCandidatePanel* panel = candidateService->useOneDimensionalCandidatePanel();
+                        if (panel->isVisible()) {
+                            panel->hide();
+                            panel->cancelEventHandler();
+                        }
+                        m_components.clear();
+                        readingText->clear();
+                        readingText->updateDisplay();
+                        composingText->setText(text);
+                        composingText->commit();
+                        return true;
+                    }
+                }
+
                 readingText->setText(currentReading());
                 readingText->updateDisplay();
                 loaderService->beep();
@@ -271,6 +292,20 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
         if (tooltip.length()) {
             composingText->showToolTip(tooltip);
         }
+        return true;
+    }
+
+    // Custom: candidate list is showing and a punctuation/symbol key arrives (user forgot Space).
+    // Commit the highlighted candidate followed by the symbol, instead of dropping the candidate.
+    if (currentCandidate.length() && !isValidKeyString(string(1, key->keyCode())) && !key->isDirectTextKey() && key->isPrintable() && key->receivedString().size()) {
+        string text = currentCandidate + key->receivedString();
+        panel->hide();
+        panel->cancelEventHandler();
+        m_components.clear();
+        readingText->clear();
+        readingText->updateDisplay();
+        composingText->setText(text);
+        composingText->commit();
         return true;
     }
 
