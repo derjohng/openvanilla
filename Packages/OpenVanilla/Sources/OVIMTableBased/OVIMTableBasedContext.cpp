@@ -142,7 +142,7 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
                 // A punctuation or symbol key that is not a radical arrives while composing, e.g.
                 // the user forgot to press Space. If enabled, send the first candidate followed by
                 // the typed symbol instead of swallowing the key.
-                if (m_module->m_configSendCandidateBeforePunctuation && key->isPrintable() && key->receivedString().size()) {
+                if (m_module->m_configSendCandidateBeforePunctuation && !key->isCombinedFunctionKey() && key->isPrintable() && key->receivedString().size()) {
                     vector<string> pending = m_module->m_table->findChardef(currentQueryKey());
                     if (pending.size()) {
                         string text = pending[0] + key->receivedString();
@@ -309,7 +309,7 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
     // The candidate list is showing and a punctuation or symbol key that is not a radical arrives.
     // If enabled, send the highlighted candidate followed by the symbol instead of dropping the
     // candidate.
-    if (m_module->m_configSendCandidateBeforePunctuation && currentCandidate.length() && !isValidKeyString(string(1, key->keyCode())) && !key->isDirectTextKey() && key->isPrintable() && key->receivedString().size()) {
+    if (m_module->m_configSendCandidateBeforePunctuation && !key->isCombinedFunctionKey() && currentCandidate.length() && !isValidKeyString(string(1, key->keyCode())) && !key->isDirectTextKey() && key->isPrintable() && key->receivedString().size()) {
         string text = currentCandidate + key->receivedString();
         panel->hide();
         panel->cancelEventHandler();
@@ -592,7 +592,8 @@ bool OVIMTableBasedContext::shouldSendCandidateBeforeKey(const OVKey* key)
 {
     // When "send candidate before punctuation" is enabled, decides whether a radical key typed
     // while composing should first send the current candidate and then start a new character.
-    if (!m_module->m_configSendCandidateBeforePunctuation || !m_components.size()) {
+    // Keys with Ctrl, Option or Command are shortcuts, not punctuation typed by mistake.
+    if (!m_module->m_configSendCandidateBeforePunctuation || !m_components.size() || key->isCombinedFunctionKey()) {
         return false;
     }
 
