@@ -66,6 +66,25 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
         return false;
     }
 
+    // A Ctrl or Command shortcut such as Cmd-V right after a punctuation reading: send the
+    // punctuation and let the app handle the shortcut.
+    if (!readingText->isEmpty() && isShortcutAfterPunctuation(key)) {
+        vector<string> pending = m_module->m_table->findChardef(currentQueryKey());
+        if (pending.size()) {
+            OVOneDimensionalCandidatePanel* panel = candidateService->useOneDimensionalCandidatePanel();
+            if (panel->isVisible()) {
+                panel->hide();
+                panel->cancelEventHandler();
+            }
+            m_components.clear();
+            readingText->clear();
+            readingText->updateDisplay();
+            composingText->setText(pending[0]);
+            composingText->commit();
+            return false;
+        }
+    }
+
     if ((!key->keyCode() || key->isDirectTextKey()) && readingText->isEmpty() && key->receivedString().size()) {
         composingText->setText(key->receivedString());
         composingText->commit();
@@ -268,6 +287,19 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
     if (key->keyCode() == OVKeyCode::Backspace) {
         panel->cancelEventHandler();
         return handleBackspace(readingText, composingText, candidateService, loaderService);
+    }
+
+    // A Ctrl or Command shortcut such as Cmd-V while the punctuation candidates are showing: send
+    // the highlighted punctuation and let the app handle the shortcut.
+    if (currentCandidate.length() && isShortcutAfterPunctuation(key)) {
+        panel->hide();
+        panel->cancelEventHandler();
+        m_components.clear();
+        readingText->clear();
+        readingText->updateDisplay();
+        composingText->setText(currentCandidate);
+        composingText->commit();
+        return false;
     }
 
     if (key->keyCode() == OVKeyCode::Space) {
@@ -618,6 +650,24 @@ bool OVIMTableBasedContext::shouldSendCandidateBeforeKey(const OVKey* key)
     return isEndKey(key)
         && m_module->m_table->findChardef(keyString).size()
         && !m_module->m_table->findChardef(queryKey + keyString).size();
+}
+
+bool OVIMTableBasedContext::isShortcutAfterPunctuation(const OVKey* key)
+{
+    // When "send candidate before punctuation" is enabled, decides whether a Ctrl or Command key
+    // arrives after the reading was completed by a punctuation end key, e.g. Cmd-V right after
+    // "," in Cangjie. Option is not included because it types symbols on some keyboard layouts.
+    if (!m_module->m_configSendCandidateBeforePunctuation || !m_components.size()) {
+        return false;
+    }
+
+    if (!key->isCtrlPressed() && !key->isCommandPressed()) {
+        return false;
+    }
+
+    string endKeys = m_module->m_table->findProperty("endkey");
+    const string& lastComponent = m_components.back();
+    return lastComponent.length() && endKeys.find(lastComponent[0]) != string::npos;
 }
 
 bool OVIMTableBasedContext::isValidKeyString(const string& keyString)
