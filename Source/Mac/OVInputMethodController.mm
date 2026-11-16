@@ -536,9 +536,11 @@ using namespace OpenVanilla;
     CGEventRef up = CGEventCreateCopy(down);
     CGEventSetType(up, kCGEventKeyUp);
 
-    // Post after this key event is finished, so the app receives the sent text first. By then
-    // there is no composition, and the input method passes the key on right away.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    // Post a little later, so the app has finished sending the text to the page first. Chromium
+    // sends the text and the shortcut (e.g. paste) to the page separately; with a shorter delay
+    // the paste could arrive first and the text was lost. By then there is no composition, and
+    // the input method passes the key on right away.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         CGEventPost(kCGHIDEventTap, down);
         CGEventPost(kCGHIDEventTap, up);
         CFRelease(down);
