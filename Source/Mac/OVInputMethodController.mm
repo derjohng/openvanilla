@@ -45,12 +45,14 @@ using namespace OpenVanilla;
     OVEventHandlingContext *_associatedPhrasesContext;
     BOOL _associatedPhrasesContextInUse;
     id _currentClient;
+    BOOL _committedDuringKey;
 }
 
 - (BOOL)handleOVKey:(OVKey &)key client:(id)client;
 - (void)handleInputMethodChange:(NSNotification *)notification;
 - (void)handleCandidateSelected:(NSNotification *)notification;
 - (void)updateClientComposingBuffer:(id)sender;
+- (void)repostShortcutEvent:(NSEvent *)event;
 - (void)changeInputMethodAction:(id)sender;
 - (void)toggleTraditionalToSimplifiedChineseFilterAction:(id)sender;
 - (void)toggleSimplifiedToTraditionalChineseFilterAction:(id)sender;
@@ -411,7 +413,17 @@ using namespace OpenVanilla;
         key = [OVModuleManager defaultManager].loaderService->makeOVKey(string(chars.UTF8String), opt, opt, ctrl, shift, cmd, capsLock, numLock);
     }
 
-    return [self handleOVKey:key client:client];
+    BOOL hadReading = !_readingText->isEmpty();
+    _committedDuringKey = NO;
+    BOOL handled = [self handleOVKey:key client:client];
+
+    // The input method sent the composition (e.g. a punctuation mark) and passed on a Ctrl or
+    // Command shortcut such as Cmd-V. Chromium-based apps ignore a shortcut whose key also sent
+    // text, so the user would have to press it again; post the key once more instead.
+    if (!handled && hadReading && _committedDuringKey && (cmd || ctrl)) {
+        [self repostShortcutEvent:event];
+    }
+    return handled;
 }
 
 
@@ -480,6 +492,7 @@ using namespace OpenVanilla;
     }
 
     if (_composingText->isCommitted()) {
+        _committedDuringKey = YES;
         string commitText = _composingText->composedCommittedText();
 
         // Toggling menu item does not deactive the current session, so the context may still exist after it's disabled, and hence the extra check with the preferences.
@@ -501,6 +514,36 @@ using namespace OpenVanilla;
 
     [self updateClientComposingBuffer:client];
     return handled;
+}
+
+- (void)repostShortcutEvent:(NSEvent *)event
+{
+    // Posting keyboard events needs the Accessibility permission. Without it only the text is
+    // sent and the user presses the shortcut again, as before.
+    if (!CGPreflightPostEventAccess()) {
+        static BOOL requested = NO;
+        if (!requested) {
+            requested = YES;
+            CGRequestPostEventAccess();
+        }
+        return;
+    }
+
+    CGEventRef down = event.CGEvent ? CGEventCreateCopy(event.CGEvent) : NULL;
+    if (!down) {
+        return;
+    }
+    CGEventRef up = CGEventCreateCopy(down);
+    CGEventSetType(up, kCGEventKeyUp);
+
+    // Post after this key event is finished, so the app receives the sent text first. By then
+    // there is no composition, and the input method passes the key on right away.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        CGEventPost(kCGHIDEventTap, down);
+        CGEventPost(kCGHIDEventTap, up);
+        CFRelease(down);
+        CFRelease(up);
+    });
 }
 
 - (void)handleInputMethodChange:(NSNotification *)notification
