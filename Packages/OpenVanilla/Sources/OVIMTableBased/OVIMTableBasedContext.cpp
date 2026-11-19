@@ -28,6 +28,8 @@
 #include "OVIMTableBasedContext.h"
 #include "OVIMTableBased.h"
 
+#include <algorithm>
+
 using namespace OpenVanilla;
 
 // A macOS-specific OVKeyCode that represents the Enter key on the numpad,
@@ -43,9 +45,75 @@ void OVIMTableBasedContext::startSession(OVLoaderService* loaderService)
 {
     m_module->checkTable();
     m_components.clear();
+    m_previousCharacter.clear();
 }
 
+// A key passed on to the app with nothing being composed (an arrow key, Return, Backspace, a
+// shortcut such as Cmd-V) may move the cursor or change the text, so the character before the
+// cursor is no longer known.
 bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVTextBuffer* composingText, OVCandidateService* candidateService, OVLoaderService* loaderService)
+{
+    bool handled = handleKeyImpl(key, readingText, composingText, candidateService, loaderService);
+    if (!handled && readingText->isEmpty()) {
+        m_previousCharacter.clear();
+    }
+    return handled;
+}
+
+bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* candidateService, const OVKey* key, OVTextBuffer* readingText, OVTextBuffer* composingText, OVLoaderService* loaderService)
+{
+    bool handled = candidateNonPanelKeyReceivedImpl(candidateService, key, readingText, composingText, loaderService);
+    if (!handled && readingText->isEmpty()) {
+        m_previousCharacter.clear();
+    }
+    return handled;
+}
+
+// The table's candidates for a reading, with the one last chosen after the same previous
+// character moved to the front.
+const vector<string> OVIMTableBasedContext::candidatesForQueryKey(const string& queryKey)
+{
+    vector<string> results = m_module->m_table->findChardef(queryKey);
+    if (results.size() < 2) {
+        return results;
+    }
+
+    string learned = m_module->learnedCandidate(m_previousCharacter, queryKey);
+    if (learned.length()) {
+        vector<string>::iterator f = find(results.begin(), results.end(), learned);
+        if (f != results.end() && f != results.begin()) {
+            results.erase(f);
+            results.insert(results.begin(), learned);
+        }
+    }
+    return results;
+}
+
+// Sends text to the app. When the text comes from a candidate of queryKey, remembers the choice
+// for the previous character. The last character sent becomes the new previous character.
+void OVIMTableBasedContext::commitText(OVTextBuffer* composingText, const string& text, const string& queryKey, const string& candidate)
+{
+    if (m_module->m_configLearnCandidateAfterPreviousCharacter && m_previousCharacter.length() && candidate.length() && queryKey.length() && !stringContainsWildcard(queryKey)) {
+        vector<string> tableCandidates = m_module->m_table->findChardef(queryKey);
+        if (tableCandidates.size() > 1 && find(tableCandidates.begin(), tableCandidates.end(), candidate) != tableCandidates.end()) {
+            m_module->learnCandidate(m_previousCharacter, queryKey, candidate, tableCandidates[0]);
+        }
+    }
+
+    composingText->setText(text);
+    composingText->commit();
+
+    vector<string> codePoints = OVUTF8Helper::SplitStringByCodePoint(text);
+    string last = codePoints.size() ? codePoints.back() : string();
+    if (last.length() && (unsigned char)last[0] > 0x20 && last[0] != 0x7f) {
+        m_previousCharacter = last;
+    }
+    else {
+        m_previousCharacter.clear();
+    }
+}
+
+bool OVIMTableBasedContext::handleKeyImpl(OVKey* key, OVTextBuffer* readingText, OVTextBuffer* composingText, OVCandidateService* candidateService, OVLoaderService* loaderService)
 {
     if (!m_module->m_table) {
         return false;
@@ -69,7 +137,8 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
     // A Ctrl or Command shortcut such as Cmd-V right after a punctuation reading: send the
     // punctuation and let the app handle the shortcut.
     if (!readingText->isEmpty() && isShortcutAfterPunctuation(key)) {
-        vector<string> pending = m_module->m_table->findChardef(currentQueryKey());
+        string pendingQueryKey = currentQueryKey();
+        vector<string> pending = candidatesForQueryKey(pendingQueryKey);
         if (pending.size()) {
             OVOneDimensionalCandidatePanel* panel = candidateService->useOneDimensionalCandidatePanel();
             if (panel->isVisible()) {
@@ -79,15 +148,13 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
             m_components.clear();
             readingText->clear();
             readingText->updateDisplay();
-            composingText->setText(pending[0]);
-            composingText->commit();
+            commitText(composingText, pending[0], pendingQueryKey, pending[0]);
             return false;
         }
     }
 
     if ((!key->keyCode() || key->isDirectTextKey()) && readingText->isEmpty() && key->receivedString().size()) {
-        composingText->setText(key->receivedString());
-        composingText->commit();
+        commitText(composingText, key->receivedString());
         return true;
     }
 
@@ -124,19 +191,20 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
         }
         // Send letter keys.
         composingText->commit();
+        m_previousCharacter.clear();
         return true;
     }
     
     if (key->receivedString().size() && key->keyCode() != 32 && !key->isDirectTextKey()) {
         if (isValidKeyString(string(1, key->keyCode()))) {
             if (shouldSendCandidateBeforeKey(key)) {
-                vector<string> pending = m_module->m_table->findChardef(currentQueryKey());
+                string pendingQueryKey = currentQueryKey();
+                vector<string> pending = candidatesForQueryKey(pendingQueryKey);
                 if (pending.size()) {
                     m_components.clear();
                     readingText->clear();
                     readingText->updateDisplay();
-                    composingText->setText(pending[0]);
-                    composingText->commit();
+                    commitText(composingText, pending[0], pendingQueryKey, pending[0]);
                 }
             }
 
@@ -150,8 +218,7 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
         else {
             if (readingText->isEmpty()) {
                 if (key->receivedString().size()) {
-                    composingText->setText(key->receivedString());
-                    composingText->commit();
+                    commitText(composingText, key->receivedString());
                     return true;
                 }
 
@@ -162,7 +229,8 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
                 // the user forgot to press Space. If enabled, send the first candidate followed by
                 // the typed symbol instead of swallowing the key.
                 if (m_module->m_configSendCandidateBeforePunctuation && !key->isCombinedFunctionKey() && key->isPrintable() && key->receivedString().size()) {
-                    vector<string> pending = m_module->m_table->findChardef(currentQueryKey());
+                    string pendingQueryKey = currentQueryKey();
+                    vector<string> pending = candidatesForQueryKey(pendingQueryKey);
                     if (pending.size()) {
                         string text = pending[0] + key->receivedString();
                         OVOneDimensionalCandidatePanel* panel = candidateService->useOneDimensionalCandidatePanel();
@@ -173,8 +241,7 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
                         m_components.clear();
                         readingText->clear();
                         readingText->updateDisplay();
-                        composingText->setText(text);
-                        composingText->commit();
+                        commitText(composingText, text, pendingQueryKey, pending[0]);
                         return true;
                     }
                 }
@@ -190,8 +257,7 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
         if (readingText->isEmpty()) {
             if (key->keyCode() == OVKeyCode::Space) {
                 string text = key->receivedString();
-                composingText->setText(text);
-                composingText->commit();
+                commitText(composingText, text);
                 return true;
             }
 
@@ -222,8 +288,7 @@ bool OVIMTableBasedContext::handleKey(OVKey* key, OVTextBuffer* readingText, OVT
         m_components.clear();
         readingText->clear();
         readingText->updateDisplay();
-        composingText->setText(text);
-        composingText->commit();
+        commitText(composingText, text);
         if (tooltip.length()) {
             composingText->showToolTip(tooltip);
         }
@@ -259,12 +324,12 @@ void OVIMTableBasedContext::candidateCanceled(OVCandidateService* candidateServi
 
 bool OVIMTableBasedContext::candidateSelected(OVCandidateService* candidateService, const string& text, size_t index, OVTextBuffer* readingText, OVTextBuffer* composingText, OVLoaderService* loaderService)
 {
+    string queryKey = currentQueryKey();
     string tooltip = createTooltip(text);
     m_components.clear();
     readingText->clear();
     readingText->updateDisplay();
-    composingText->setText(text);
-    composingText->commit();
+    commitText(composingText, text, queryKey, text);
     if (tooltip.length()) {
         composingText->showToolTip(tooltip);
     }
@@ -272,7 +337,7 @@ bool OVIMTableBasedContext::candidateSelected(OVCandidateService* candidateServi
 }
 
 
-bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* candidateService, const OVKey* key, OVTextBuffer* readingText, OVTextBuffer* composingText, OVLoaderService* loaderService)
+bool OVIMTableBasedContext::candidateNonPanelKeyReceivedImpl(OVCandidateService* candidateService, const OVKey* key, OVTextBuffer* readingText, OVTextBuffer* composingText, OVLoaderService* loaderService)
 {
     OVOneDimensionalCandidatePanel* panel = candidateService->useOneDimensionalCandidatePanel();
 
@@ -283,6 +348,7 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
 
     OVCandidateList* candidates = panel->candidateList();
     string currentCandidate = candidates->candidateAtIndex(panel->currentHighlightIndexInCandidateList());
+    string queryKey = currentQueryKey();
 
     if (key->keyCode() == OVKeyCode::Backspace) {
         panel->cancelEventHandler();
@@ -297,8 +363,7 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
         m_components.clear();
         readingText->clear();
         readingText->updateDisplay();
-        composingText->setText(currentCandidate);
-        composingText->commit();
+        commitText(composingText, currentCandidate, queryKey, currentCandidate);
         return false;
     }
 
@@ -313,8 +378,7 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
             m_components.clear();
             readingText->clear();
             readingText->updateDisplay();
-            composingText->setText(text);
-            composingText->commit();
+            commitText(composingText, text, queryKey, text);
             if (tooltip.length()) {
                 composingText->showToolTip(tooltip);
             }
@@ -330,8 +394,7 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
         m_components.clear();
         readingText->clear();
         readingText->updateDisplay();
-        composingText->setText(text);
-        composingText->commit();
+        commitText(composingText, text, queryKey, text);
         if (tooltip.length()) {
             composingText->showToolTip(tooltip);
         }
@@ -348,8 +411,7 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
         m_components.clear();
         readingText->clear();
         readingText->updateDisplay();
-        composingText->setText(text);
-        composingText->commit();
+        commitText(composingText, text, queryKey, currentCandidate);
         return true;
     }
 
@@ -392,8 +454,7 @@ bool OVIMTableBasedContext::candidateNonPanelKeyReceived(OVCandidateService* can
         }
     }
 
-    composingText->setText(currentCandidate);
-    composingText->commit();
+    commitText(composingText, currentCandidate, queryKey, currentCandidate);
 
     panel->hide();
     panel->cancelEventHandler();
@@ -487,7 +548,7 @@ bool OVIMTableBasedContext::compose(OVTextBuffer* readingText, OVTextBuffer* com
         }
     }
     else {
-        results = m_module->m_table->findChardef(queryKey);
+        results = candidatesForQueryKey(queryKey);
     }
 
     if (!results.size()) {
@@ -515,8 +576,7 @@ bool OVIMTableBasedContext::compose(OVTextBuffer* readingText, OVTextBuffer* com
         m_components.clear();
         readingText->clear();
         readingText->updateDisplay();
-        composingText->setText(text);
-        composingText->commit();
+        commitText(composingText, text);
         if (tooltip.length()) {
             composingText->showToolTip(tooltip);
         }

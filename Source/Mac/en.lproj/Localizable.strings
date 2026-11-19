@@ -156,6 +156,7 @@
 "This is a customized input method." = "This is a customized input method.";
 "Prompt for a shorter combination if available" = "Prompt for a shorter combination if available";
 "Send the current candidate when a punctuation key is typed" = "Send the current candidate when a punctuation key is typed";
+"Put the candidate last chosen after the same character first" = "Put the candidate last chosen after the same character first";
 "Last checked: %@" = "Last checked: %@";
 "Alphanumeric keyboard layout:" = "Alphanumeric keyboard layout:";
 "Space selects the first candidate when there's only one page" = "Space selects the first candidate when there's only one page";

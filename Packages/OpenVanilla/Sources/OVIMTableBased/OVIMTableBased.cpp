@@ -43,6 +43,8 @@ OVIMTableBased::OVIMTableBased(const string& tablePath)
     , m_configMatchZeroOrMoreChar('*')
     , m_configOnlyUseNumPadNumbersForRadicals(false)
     , m_configSendCandidateBeforePunctuation(false)
+    , m_configLearnCandidateAfterPreviousCharacter(false)
+    , m_learnedCandidatesLoaded(false)
 {
     // populate well-known defaults based on file names
     // (cj*.cin, or Cangjei-based tables simply use the default)
@@ -206,6 +208,10 @@ void OVIMTableBased::loadConfig(OVKeyValueMap* moduleConfig, OVLoaderService* lo
         m_configSendCandidateBeforePunctuation = moduleConfig->isKeyTrue("SendCandidateBeforePunctuation");
     }
 
+    if (moduleConfig->hasKey("LearnCandidateAfterPreviousCharacter")) {
+        m_configLearnCandidateAfterPreviousCharacter = moduleConfig->isKeyTrue("LearnCandidateAfterPreviousCharacter");
+    }
+
     if (moduleConfig->hasKey("SpecialCodePrompt")) {
         m_specialCodePrompt = moduleConfig->isKeyTrue("SpecialCodePrompt");
     }
@@ -223,6 +229,7 @@ void OVIMTableBased::saveConfig(OVKeyValueMap* moduleConfig, OVLoaderService* lo
     moduleConfig->setKeyIntValue("UseSpaceAsFirstCandidateSelectionKey", m_configUseSpaceAsFirstCandidateSelectionKey);
     moduleConfig->setKeyBoolValue("OnlyUseNumPadNumbersForRadicals", m_configOnlyUseNumPadNumbersForRadicals);
     moduleConfig->setKeyBoolValue("SendCandidateBeforePunctuation", m_configSendCandidateBeforePunctuation);
+    moduleConfig->setKeyBoolValue("LearnCandidateAfterPreviousCharacter", m_configLearnCandidateAfterPreviousCharacter);
 }
 
 bool OVIMTableBased::fetchTableProperty(const string& key, string& outValue)
@@ -269,4 +276,126 @@ void OVIMTableBased::checkTable()
     OVCINDataTableParser parser;
     
     m_table = parser.CINDataTableFromFileName(m_tablePath);
+}
+
+// The learned candidates live in a plain text file, one "previous character<TAB>reading<TAB>candidate"
+// per line. Deleting the file clears them; it is reloaded whenever its timestamp changes.
+static const size_t kMaximumLearnedCandidates = 50000;
+
+static const string LearnedCandidateMapKey(const string& previousCharacter, const string& queryKey)
+{
+    return previousCharacter + "\t" + queryKey;
+}
+
+const string OVIMTableBased::learnedCandidatesPath()
+{
+    string filename = OVPathHelper::FilenameWithoutExtension(OVPathHelper::FilenameWithoutPath(m_tablePath));
+    string directory = OVPathHelper::PathCat(OVDirectoryHelper::UserApplicationSupportDataDirectory("OpenVanilla"), "UserData/LearnedCandidates");
+    return OVPathHelper::PathCat(directory, filename + ".txt");
+}
+
+void OVIMTableBased::loadLearnedCandidatesIfNeeded()
+{
+    string path = learnedCandidatesPath();
+    if (!OVPathHelper::PathExists(path)) {
+        m_learnedCandidates.clear();
+        m_learnedCandidatesTimestamp = OVFileTimestamp();
+        m_learnedCandidatesLoaded = true;
+        return;
+    }
+
+    OVFileTimestamp timestamp = OVPathHelper::TimestampForPath(path);
+    if (m_learnedCandidatesLoaded && timestamp == m_learnedCandidatesTimestamp) {
+        return;
+    }
+
+    m_learnedCandidates.clear();
+    ifstream stream;
+    OVFileHelper::OpenIFStream(stream, path, ios_base::in);
+    string line;
+    while (stream.good() && getline(stream, line)) {
+        size_t first = line.find('\t');
+        if (first == string::npos) {
+            continue;
+        }
+        size_t second = line.find('\t', first + 1);
+        if (second == string::npos) {
+            continue;
+        }
+        string candidate = line.substr(second + 1);
+        if (candidate.length()) {
+            m_learnedCandidates[line.substr(0, second)] = candidate;
+        }
+    }
+
+    m_learnedCandidatesTimestamp = timestamp;
+    m_learnedCandidatesLoaded = true;
+}
+
+void OVIMTableBased::saveLearnedCandidates()
+{
+    string path = learnedCandidatesPath();
+    OVDirectoryHelper::MakeDirectoryWithImmediates(OVPathHelper::DirectoryFromPath(path));
+
+    string tempPath = path + ".tmp";
+    {
+        ofstream stream;
+        OVFileHelper::OpenOFStream(stream, tempPath, ios_base::out | ios_base::trunc);
+        if (!stream.good()) {
+            return;
+        }
+        for (map<string, string>::const_iterator i = m_learnedCandidates.begin(), e = m_learnedCandidates.end(); i != e; ++i) {
+            stream << (*i).first << "\t" << (*i).second << "\n";
+        }
+    }
+
+    if (rename(tempPath.c_str(), path.c_str()) == 0) {
+        m_learnedCandidatesTimestamp = OVPathHelper::TimestampForPath(path);
+    }
+}
+
+const string OVIMTableBased::learnedCandidate(const string& previousCharacter, const string& queryKey)
+{
+    if (!m_configLearnCandidateAfterPreviousCharacter || !previousCharacter.length() || !queryKey.length()) {
+        return string();
+    }
+
+    loadLearnedCandidatesIfNeeded();
+    map<string, string>::const_iterator f = m_learnedCandidates.find(LearnedCandidateMapKey(previousCharacter, queryKey));
+    return f == m_learnedCandidates.end() ? string() : (*f).second;
+}
+
+void OVIMTableBased::learnCandidate(const string& previousCharacter, const string& queryKey, const string& candidate, const string& defaultCandidate)
+{
+    if (!m_configLearnCandidateAfterPreviousCharacter || !previousCharacter.length() || !queryKey.length() || !candidate.length()) {
+        return;
+    }
+
+    loadLearnedCandidatesIfNeeded();
+    string key = LearnedCandidateMapKey(previousCharacter, queryKey);
+    map<string, string>::iterator f = m_learnedCandidates.find(key);
+
+    if (candidate == defaultCandidate) {
+        // Back to the table's own first candidate: nothing to remember.
+        if (f != m_learnedCandidates.end()) {
+            m_learnedCandidates.erase(f);
+            saveLearnedCandidates();
+        }
+        return;
+    }
+
+    if (f != m_learnedCandidates.end()) {
+        if ((*f).second == candidate) {
+            return;
+        }
+        (*f).second = candidate;
+    }
+    else {
+        if (m_learnedCandidates.size() >= kMaximumLearnedCandidates) {
+            return;
+        }
+        m_learnedCandidates[key] = candidate;
+    }
+
+    saveLearnedCandidates();
 }

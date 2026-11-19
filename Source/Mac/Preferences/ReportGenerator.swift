@@ -72,6 +72,11 @@ private class OpenVanillaPreferenceCollector {
                         .boolValue(moduleIdentifier: table, forKey: "SendCandidateBeforePunctuation")
                         .yesNo) + "\n"
                 report +=
+                    "    - Learn candidate after previous character: "
+                    + (PreferencesHelper
+                        .boolValue(moduleIdentifier: table, forKey: "LearnCandidateAfterPreviousCharacter")
+                        .yesNo) + "\n"
+                report +=
                     "    - Use space as first candidate selection key: \(PreferencesHelper.unsignedIntegerValue(moduleIdentifier: table, forKey: "UseSpaceAsFirstCandidateSelectionKey") ?? 0)\n"
                 report +=
                     "    - Maximum radical length: \(PreferencesHelper.unsignedIntegerValue(moduleIdentifier: table, forKey: "MaximumRadicalLength") ?? 0)\n"

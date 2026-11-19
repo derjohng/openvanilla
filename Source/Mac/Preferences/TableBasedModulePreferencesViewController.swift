@@ -35,6 +35,7 @@ class TableBasedModulePreferencesViewController: BaseModulePreferencesViewContro
     @IBOutlet weak var fieldClearReadingBufferAtCompositionError: NSButton!
     @IBOutlet weak var fieldComposeWhileTyping: NSButton!
     @IBOutlet weak var fieldSendCandidateBeforePunctuation: NSButton!
+    @IBOutlet weak var fieldLearnCandidateAfterPreviousCharacter: NSButton!
     @IBOutlet weak var fieldSendFirstCandidateWithSpaceWithOnePageList: NSButton!
     @IBOutlet weak var fieldShouldComposeAtMaximumRadicalLength: NSButton!
     @IBOutlet weak var fieldUseSpaceAsFirstCandidateSelectionKey: NSMatrix!
@@ -79,6 +80,9 @@ class TableBasedModulePreferencesViewController: BaseModulePreferencesViewContro
         setState(
             for: fieldSendCandidateBeforePunctuation,
             key: "SendCandidateBeforePunctuation")
+        setState(
+            for: fieldLearnCandidateAfterPreviousCharacter,
+            key: "LearnCandidateAfterPreviousCharacter")
         setState(
             for: fieldSpecialCodePrompt,
             key: "SpecialCodePrompt")
@@ -142,6 +146,9 @@ class TableBasedModulePreferencesViewController: BaseModulePreferencesViewContro
         setBoolValue(
             fieldSendCandidateBeforePunctuation.state == .on,
             forKey: "SendCandidateBeforePunctuation")
+        setBoolValue(
+            fieldLearnCandidateAfterPreviousCharacter.state == .on,
+            forKey: "LearnCandidateAfterPreviousCharacter")
         setUnsignedIntegerValue(
             UInt(fieldUseSpaceAsFirstCandidateSelectionKey.selectedCell()?.tag ?? 0),
             forKey: "UseSpaceAsFirstCandidateSelectionKey")

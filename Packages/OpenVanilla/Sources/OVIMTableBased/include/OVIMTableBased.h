@@ -65,6 +65,14 @@ namespace OpenVanilla {
         friend class OVIMTableBasedContext;
         virtual void checkTable();
 
+        // Remembers which candidate was chosen for a reading right after a given character, e.g.
+        // 致 for 一土人大 after 一, and puts it first the next time.
+        virtual const string learnedCandidate(const string& previousCharacter, const string& queryKey);
+        virtual void learnCandidate(const string& previousCharacter, const string& queryKey, const string& candidate, const string& defaultCandidate);
+        virtual const string learnedCandidatesPath();
+        virtual void loadLearnedCandidatesIfNeeded();
+        virtual void saveLearnedCandidates();
+
         OVCINDataTable *m_table;
 
         bool m_configClearReadingBufferAtCompositionError;
@@ -77,6 +85,10 @@ namespace OpenVanilla {
         bool m_configSendFirstCandidateWithSpaceWithOnePageList;
         bool m_configOnlyUseNumPadNumbersForRadicals;
         bool m_configSendCandidateBeforePunctuation;
+        bool m_configLearnCandidateAfterPreviousCharacter;
+        map<string, string> m_learnedCandidates;
+        OVFileTimestamp m_learnedCandidatesTimestamp;
+        bool m_learnedCandidatesLoaded;
         bool m_specialCodePrompt;
     };
 };

@@ -57,9 +57,14 @@ namespace OpenVanilla {
         virtual bool isShortcutAfterPunctuation(const OVKey* key);
         virtual bool isValidKeyString(const string& keyString);
         virtual const string createTooltip(const string& sendText);
+        virtual bool handleKeyImpl(OVKey* key, OVTextBuffer* readingText, OVTextBuffer* composingText, OVCandidateService* candidateService, OVLoaderService* loaderService);
+        virtual bool candidateNonPanelKeyReceivedImpl(OVCandidateService* candidateService, const OVKey* key, OVTextBuffer* readingText, OVTextBuffer* composingText, OVLoaderService* loaderService);
+        virtual const vector<string> candidatesForQueryKey(const string& queryKey);
+        virtual void commitText(OVTextBuffer* composingText, const string& text, const string& queryKey = string(), const string& candidate = string());
 
         OVIMTableBased* m_module;
         vector<string> m_components;
+        string m_previousCharacter;
     };
 };
 
