@@ -354,48 +354,75 @@ void OVIMTableBased::saveLearnedCandidates()
     }
 }
 
+// With a previous character the choice is remembered for that character; the entry with an
+// empty previous character is the choice for the reading alone, used when nothing more
+// specific is known.
 const string OVIMTableBased::learnedCandidate(const string& previousCharacter, const string& queryKey)
 {
-    if (!m_configLearnCandidateAfterPreviousCharacter || !previousCharacter.length() || !queryKey.length()) {
+    if (!m_configLearnCandidateAfterPreviousCharacter || !queryKey.length()) {
         return string();
     }
 
     loadLearnedCandidatesIfNeeded();
-    map<string, string>::const_iterator f = m_learnedCandidates.find(LearnedCandidateMapKey(previousCharacter, queryKey));
-    return f == m_learnedCandidates.end() ? string() : (*f).second;
-}
-
-void OVIMTableBased::learnCandidate(const string& previousCharacter, const string& queryKey, const string& candidate, const string& defaultCandidate)
-{
-    if (!m_configLearnCandidateAfterPreviousCharacter || !previousCharacter.length() || !queryKey.length() || !candidate.length()) {
-        return;
+    if (previousCharacter.length()) {
+        map<string, string>::const_iterator f = m_learnedCandidates.find(LearnedCandidateMapKey(previousCharacter, queryKey));
+        if (f != m_learnedCandidates.end()) {
+            return (*f).second;
+        }
     }
 
-    loadLearnedCandidatesIfNeeded();
-    string key = LearnedCandidateMapKey(previousCharacter, queryKey);
-    map<string, string>::iterator f = m_learnedCandidates.find(key);
+    map<string, string>::const_iterator g = m_learnedCandidates.find(LearnedCandidateMapKey(string(), queryKey));
+    return g == m_learnedCandidates.end() ? string() : (*g).second;
+}
 
-    if (candidate == defaultCandidate) {
-        // Back to the table's own first candidate: nothing to remember.
-        if (f != m_learnedCandidates.end()) {
-            m_learnedCandidates.erase(f);
-            saveLearnedCandidates();
+bool OVIMTableBased::storeLearnedCandidate(const string& key, const string& candidate, bool keep)
+{
+    map<string, string>::iterator f = m_learnedCandidates.find(key);
+    if (!keep) {
+        if (f == m_learnedCandidates.end()) {
+            return false;
         }
-        return;
+        m_learnedCandidates.erase(f);
+        return true;
     }
 
     if (f != m_learnedCandidates.end()) {
         if ((*f).second == candidate) {
-            return;
+            return false;
         }
         (*f).second = candidate;
-    }
-    else {
-        if (m_learnedCandidates.size() >= kMaximumLearnedCandidates) {
-            return;
-        }
-        m_learnedCandidates[key] = candidate;
+        return true;
     }
 
-    saveLearnedCandidates();
+    if (m_learnedCandidates.size() >= kMaximumLearnedCandidates) {
+        return false;
+    }
+    m_learnedCandidates[key] = candidate;
+    return true;
+}
+
+void OVIMTableBased::learnCandidate(const string& previousCharacter, const string& queryKey, const string& candidate, const string& defaultCandidate)
+{
+    if (!m_configLearnCandidateAfterPreviousCharacter || !queryKey.length() || !candidate.length()) {
+        return;
+    }
+
+    loadLearnedCandidatesIfNeeded();
+    bool changed = false;
+
+    // The choice for the reading alone; choosing the table's own first candidate forgets it.
+    string readingKey = LearnedCandidateMapKey(string(), queryKey);
+    changed |= storeLearnedCandidate(readingKey, candidate, candidate != defaultCandidate);
+
+    // The choice after this previous character. It is only needed when it differs from what the
+    // reading alone would give.
+    if (previousCharacter.length()) {
+        map<string, string>::const_iterator g = m_learnedCandidates.find(readingKey);
+        string fallback = g == m_learnedCandidates.end() ? defaultCandidate : (*g).second;
+        changed |= storeLearnedCandidate(LearnedCandidateMapKey(previousCharacter, queryKey), candidate, candidate != fallback);
+    }
+
+    if (changed) {
+        saveLearnedCandidates();
+    }
 }

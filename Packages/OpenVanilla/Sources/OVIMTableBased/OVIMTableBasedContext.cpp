@@ -93,7 +93,7 @@ const vector<string> OVIMTableBasedContext::candidatesForQueryKey(const string& 
 // for the previous character. The last character sent becomes the new previous character.
 void OVIMTableBasedContext::commitText(OVTextBuffer* composingText, const string& text, const string& queryKey, const string& candidate)
 {
-    if (m_module->m_configLearnCandidateAfterPreviousCharacter && m_previousCharacter.length() && candidate.length() && queryKey.length() && !stringContainsWildcard(queryKey)) {
+    if (m_module->m_configLearnCandidateAfterPreviousCharacter && candidate.length() && queryKey.length() && !stringContainsWildcard(queryKey)) {
         vector<string> tableCandidates = m_module->m_table->findChardef(queryKey);
         if (tableCandidates.size() > 1 && find(tableCandidates.begin(), tableCandidates.end(), candidate) != tableCandidates.end()) {
             m_module->learnCandidate(m_previousCharacter, queryKey, candidate, tableCandidates[0]);

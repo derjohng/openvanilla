@@ -236,7 +236,7 @@
                 <button fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="Lc7-Pq-2aB">
                     <rect key="frame" x="18" y="179" width="404" height="18"/>
                     <autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMinY="YES"/>
-                    <buttonCell key="cell" type="check" title="Put the candidate last chosen after the same character first" bezelStyle="regularSquare" imagePosition="left" inset="2" id="Lc8-Rs-3bC">
+                    <buttonCell key="cell" type="check" title="Remember the candidate you chose and put it first next time" bezelStyle="regularSquare" imagePosition="left" inset="2" id="Lc8-Rs-3bC">
                         <behavior key="behavior" changeContents="YES" doesNotDimImage="YES" lightByContents="YES"/>
                         <font key="font" metaFont="system"/>
                     </buttonCell>

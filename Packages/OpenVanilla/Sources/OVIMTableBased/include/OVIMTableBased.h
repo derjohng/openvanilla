@@ -68,6 +68,7 @@ namespace OpenVanilla {
         // Remembers which candidate was chosen for a reading right after a given character, e.g.
         // 致 for 一土人大 after 一, and puts it first the next time.
         virtual const string learnedCandidate(const string& previousCharacter, const string& queryKey);
+        virtual bool storeLearnedCandidate(const string& key, const string& candidate, bool keep);
         virtual void learnCandidate(const string& previousCharacter, const string& queryKey, const string& candidate, const string& defaultCandidate);
         virtual const string learnedCandidatesPath();
         virtual void loadLearnedCandidatesIfNeeded();
